@@ -360,7 +360,7 @@ UkeProgressDxeEntry (
       DEBUG ((DEBUG_ERROR, "\n"));
       DEBUG ((DEBUG_ERROR, "UKE-DIAG: ===== PREVIOUS BOOT EXCEPTION =====\n"));
       DEBUG ((DEBUG_ERROR, "UKE-DIAG: boot=%u vector=%u type=%a crashes=%u\n",
-        Crash->Boot, Crash->Vector, Crash->Type, Previous->Crashes));
+        Crash->Boot, Crash->Vector, Crash->Type, UkePersistBlock ()->Crashes));
       DEBUG ((DEBUG_ERROR, "UKE-DIAG: ESR=0x%016lx EC=0x%02x IL=%u ISS=0x%06x\n",
         Crash->Esr, Crash->EsrEc, Crash->EsrIl, (UINT32)(Crash->Esr & 0x1FFFFFF)));
       DEBUG ((DEBUG_ERROR, "UKE-DIAG: ELR=0x%016lx FAR=0x%016lx SPSR=0x%016lx\n",
