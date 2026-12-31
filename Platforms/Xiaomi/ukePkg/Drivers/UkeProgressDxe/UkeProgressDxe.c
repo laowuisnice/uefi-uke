@@ -331,6 +331,12 @@ UkeProgressDxeEntry (
       Previous->Flags |= UKE_PERSIST_FLAG_RESET;
     }
 
+    //
+    // UKE-DIAG: always reset after a firmware exception, so the crash record in pram
+    // reaches the next boot, where the block below prints it and halts.
+    //
+    Previous->Flags |= UKE_PERSIST_FLAG_RESET;
+
     DEBUG ((
       DEBUG_WARN,
       "UKE-PREV: flags %08x (exception dump %u, reset on crash %u), crashes so far %u\n",
@@ -339,6 +345,33 @@ UkeProgressDxeEntry (
       (UINTN)((Previous->Flags & UKE_PERSIST_FLAG_RESET) != 0),
       Previous->Crashes
       ));
+  }
+
+  //
+  // UKE-DIAG: a previous boot recorded a firmware exception in pram (written by the
+  // AArch64 exception path, slot at UKE_PERSIST_BASE + 0x400). Print what is needed to
+  // find the faulting instruction and the image that owns it, then stop here so the
+  // screen stays put and can be photographed.
+  //
+  {
+    UKE_PERSIST_CRASH  *Crash = UkePersistCrash ();
+
+    if (UkePersistCrashValid (Crash)) {
+      DEBUG ((DEBUG_ERROR, "\n"));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG: ===== PREVIOUS BOOT EXCEPTION =====\n"));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG: boot=%u vector=%u type=%a crashes=%u\n",
+        Crash->Boot, Crash->Vector, Crash->Type, Previous->Crashes));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG: ESR=0x%016lx EC=0x%02x IL=%u ISS=0x%06x\n",
+        Crash->Esr, Crash->EsrEc, Crash->EsrIl, (UINT32)(Crash->Esr & 0x1FFFFFF)));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG: ELR=0x%016lx FAR=0x%016lx SPSR=0x%016lx\n",
+        Crash->Elr, Crash->Far, Crash->Spsr));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG: SP=0x%016lx LR=0x%016lx FP=0x%016lx X0=0x%016lx\n",
+        Crash->Sp, Crash->Lr, Crash->Fp, Crash->X0));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG: image=%a+0x%lx base=0x%lx\n",
+        Crash->Image, (UINTN)Crash->ImageOffset, (UINTN)Crash->ImageBase));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG: ===== HALTED, photograph this screen =====\n"));
+      CpuDeadLoop ();
+    }
   }
 
   DEBUG ((
