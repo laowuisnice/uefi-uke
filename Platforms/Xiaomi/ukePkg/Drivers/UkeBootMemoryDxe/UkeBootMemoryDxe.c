@@ -1577,5 +1577,55 @@ UkeBootMemoryDxeEntry (
 
   AddMemory ((VOID *)(UINTN)Dtb);
   PublishInitrd ((VOID *)(UINTN)Dtb);
+
+  //
+  // UKE-DIAG4: report what the loader actually handed over, then halt so the screen
+  // keeps the lines. Answers: does the DTB still carry /chosen linux,initrd-*; is the
+  // string present anywhere in it; does the payload FAT sit at 0x1000000.
+  //
+  {
+    INT32        DChosen;
+    CONST VOID   *DStart;
+    CONST VOID   *DEnd;
+    INT32        DSLen;
+    INT32        DELen;
+    UINT8        *Probe;
+    UINT32       Idx;
+    UINT32       Hit;
+    CONST UINT8  *DtbBytes;
+
+    Probe      = (UINT8 *)(UINTN)0x1000000;
+    DChosen    = FdtPathOffset ((CONST VOID *)(UINTN)Dtb, "/chosen");
+    DStart     = NULL;
+    DEnd       = NULL;
+    DSLen      = -1;
+    DELen      = -1;
+    if (DChosen >= 0) {
+      DStart = FdtGetProp ((CONST VOID *)(UINTN)Dtb, DChosen, "linux,initrd-start", &DSLen);
+      DEnd   = FdtGetProp ((CONST VOID *)(UINTN)Dtb, DChosen, "linux,initrd-end", &DELen);
+    }
+    DtbBytes = (CONST UINT8 *)(UINTN)Dtb;
+    Hit      = 0xFFFFFFFF;
+    for (Idx = 0; Idx + 8 < mMemStatus.DtbSize; Idx++) {
+      if (CompareMem (DtbBytes + Idx, "initrd", 6) == 0) {
+        Hit = Idx;
+        break;
+      }
+    }
+    DEBUG ((DEBUG_ERROR, "\n"));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG4: ===== DTB CHECK =====\n"));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG4: dtb=0x%lx size=0x%x chosen=%d\n", Dtb, mMemStatus.DtbSize, DChosen));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG4: start=%p len=%d end=%p len=%d\n", DStart, DSLen, DEnd, DELen));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG4: initrd-string-at=0x%x\n", Hit));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG4: @1000000=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+      Probe[0], Probe[1], Probe[2], Probe[3], Probe[4], Probe[5], Probe[6], Probe[7], Probe[8], Probe[9]));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG4: label=%c%c%c%c%c%c sig=%02x%02x\n",
+      Probe[0x47], Probe[0x48], Probe[0x49], Probe[0x4A], Probe[0x4B], Probe[0x4C], Probe[510], Probe[511]));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG4: ir=%u start=0x%lx end=0x%lx\n",
+      mMemStatus.InitrdPublished, mMemStatus.InitrdStart, mMemStatus.InitrdEnd));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG4: ===== HALTED =====\n"));
+    CpuDeadLoop ();
+  }
+
   return EFI_SUCCESS;
 }
