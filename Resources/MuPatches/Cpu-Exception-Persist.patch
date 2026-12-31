@@ -310,7 +310,7 @@ index 9116ba9d96..ccae365303 100644
    CharCount = AsciiSPrint (Buffer, sizeof (Buffer), "\n\n%a Exception at 0x%016lx\n", mExceptionTypeString[ExceptionType], SystemContext.SystemContextAArch64->ELR);
    SerialPortWrite ((UINT8 *)Buffer, CharCount);
  
-@@ -435,6 +722,17 @@ DumpCpuContext (
+@@ -435,6 +722,40 @@ DumpCpuContext (
    // aren't guaranteed to succeed.
    LogToConsole (UnicodeBuffer);
  
@@ -325,6 +325,29 @@ index 9116ba9d96..ccae365303 100644
 +  // MU_CHANGE END
 +  //
 +
++  //
++  // UKE-DIAG: repeat the fault numbers at the end of the dump, right before ASSERT()
++  // stops the CPU. The full dump above is longer than the panel, so the lines that
++  // matter have scrolled off; this block leaves them on the last screen. Only values
++  // already stored in UKE_PRAM_CRASH are read: no boot service, no allocation.
++  //
++  {
++    UKE_PRAM_CRASH  *DiagCrash;
++
++    DiagCrash = (UKE_PRAM_CRASH *)(UINTN)(UKE_PRAM_BASE + UKE_PRAM_CRASH_OFFSET);
++    if (DiagCrash->Magic == UKE_PRAM_CRASH_MAGIC) {
++      DEBUG ((DEBUG_ERROR, "\n"));
++      DEBUG ((DEBUG_ERROR, "UKE-DIAG: ===== FIRMWARE EXCEPTION =====\n"));
++      DEBUG ((DEBUG_ERROR, "UKE-DIAG: ESR=0x%016lx EC=0x%02x IL=%u ISS=0x%06x vector=%u\n",
++        DiagCrash->Esr, DiagCrash->EsrEc, DiagCrash->EsrIl, (UINT32)(DiagCrash->Esr & 0x1FFFFFF), DiagCrash->Vector));
++      DEBUG ((DEBUG_ERROR, "UKE-DIAG: ELR=0x%016lx FAR=0x%016lx SPSR=0x%016lx\n",
++        DiagCrash->Elr, DiagCrash->Far, DiagCrash->Spsr));
++      DEBUG ((DEBUG_ERROR, "UKE-DIAG: SP=0x%016lx LR=0x%016lx FP=0x%016lx X0=0x%016lx\n",
++        DiagCrash->Sp, DiagCrash->Lr, DiagCrash->Fp, DiagCrash->X0));
++      DEBUG ((DEBUG_ERROR, "UKE-DIAG: image=%a+0x%lx base=0x%lx\n",
++        DiagCrash->Image, (UINTN)DiagCrash->ImageOffset, (UINTN)DiagCrash->ImageBase));
++    }
++  }
    ASSERT (FALSE);
    CpuDeadLoop ();
  }
