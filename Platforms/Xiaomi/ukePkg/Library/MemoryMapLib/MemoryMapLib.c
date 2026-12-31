@@ -80,7 +80,22 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"Sched Heap", 0xA7799000, 0x00400000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
   {"FV Region", 0xA7B99000, 0x00400000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
   {"UEFI RESV", 0xA7F99000, 0x00127000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
-  {"DXE Heap", 0xA80C0000, 0x09F40000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  // The loader's handoff is wider than the 96 MiB window below. On this 8 GB unit diag6/diag7
+  // measured the DTB ABL hands over in x0 at 0xB11FA000 (0xEF288 bytes) and /chosen
+  // linux,initrd-start = 0xB13FB000 .. linux,initrd-end = 0xB7FFEDE4, so the payload FAT boot
+  // sector sits at 0xB13FB000 - 12 MiB BELOW 0xB2000000, inside what this map used to call
+  // "DXE Heap". DxeCore hands pages out from the top of that run downwards, so by the time
+  // UkeBootMemoryDxe ran the DTB strings table decoded as garbage, every property lookup failed
+  // and UKEMEM reported 0 memory ranges and no initrd (ir=0 in the UniXNU menu). Reserving the
+  // pages from UkeProgressDxe with gBS->AllocatePages(AllocateAddress) came too late (the
+  // fix-resv round still booted with ir=0), so the window is carved out of the heap statically
+  // from SEC on, the way the upstream uke record moves the heap out of the handoff.
+  //
+  // 0xB1000000..0xB2000000 stays 2 MiB aligned (maps as L2 blocks, no L3 split) and write-back,
+  // so both the DTB and the start of the payload are mapped cached and nothing allocates over
+  // them.
+  {"DXE Heap", 0xA80C0000, 0x08F40000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"ABL handoff low", 0xB1000000, 0x01000000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
   // The ABL's initrd lands in the middle of the 2-3 GiB hole and must not be handed to the DXE
   // allocator. This unit's own /chosen says where it is:
   //     linux,initrd-start = 0xB5CF2000   linux,initrd-end = 0xB7FFEDAC
@@ -88,7 +103,8 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   // hazard as "live ABL initrd 0xB2D51000..0xB7FFF41C overlaps the former DXE Heap
   // 0xA8000000..0xC3A00000", fixing it by reserving the handoff before SEC/DXE and moving the heap
   // (unixnu-docs/upstream-docs/docs/zh/devices/uke.md §固件与启动). Both units place the ramdisk so
-  // that it ends at 0xB8000000, so one 96 MiB reservation covers either.
+  // that it ends at 0xB8000000, so one 96 MiB reservation covers either; with an 80 MiB payload
+  // the range starts below 0xB2000000, which is what "ABL handoff low" above covers.
   //
   // The heap is therefore two runs with this hole between them rather than one run that silently
   // contains it. Losing allocator space costs nothing here: the FD is 5 MiB.

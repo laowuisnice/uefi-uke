@@ -477,6 +477,75 @@ STATIC EFI_BLOCK_IO_PROTOCOL  mBlockIo = {
   RamBlockFlush
 };
 
+//
+// The /chosen range names the handoff, but the payload volume is what has to be published. On
+// this unit the FAT boot sector was measured at 0xB13FB000 (the /chosen start), yet if the range
+// ever points somewhere else the UKEESP label locates the volume inside the reserved handoff
+// window instead. That whole window is mapped by MemoryMapLib; nothing outside it is dereferenced.
+//
+#define UKE_ESP_SCAN_BASE  0xB0000000ULL
+#define UKE_ESP_SCAN_END   0xB8000000ULL
+
+STATIC CONST CHAR8  mEspLabel[] = "UKEESP     ";
+
+STATIC
+BOOLEAN
+UkeIsEspBootSector (
+  IN CONST UINT8  *Sector
+  )
+{
+  UINTN  Index;
+
+  if ((Sector[510] != 0x55) || (Sector[511] != 0xAA)) {
+    return FALSE;
+  }
+
+  for (Index = 0; Index < 11; Index++) {
+    if (Sector[0x47 + Index] != (UINT8)mEspLabel[Index]) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
+STATIC
+UINT64
+UkeFindEspVolume (
+  OUT UINT64  *VolumeBytes
+  )
+{
+  UINT64  Address;
+  UINT32  BytesPerSector;
+  UINT32  TotalSectors;
+  UINT64  Sectors;
+
+  for (Address = UKE_ESP_SCAN_BASE; Address < UKE_ESP_SCAN_END; Address += RAM_BLOCK_SIZE) {
+    CONST UINT8  *Sector = (CONST UINT8 *)(UINTN)Address;
+
+    if (!UkeIsEspBootSector (Sector)) {
+      continue;
+    }
+
+    BytesPerSector = (UINT32)Sector[0x0B] | ((UINT32)Sector[0x0C] << 8);
+    TotalSectors   = (UINT32)Sector[0x20] | ((UINT32)Sector[0x21] << 8) |
+                     ((UINT32)Sector[0x22] << 16) | ((UINT32)Sector[0x23] << 24);
+    if ((BytesPerSector != RAM_BLOCK_SIZE) || (TotalSectors == 0)) {
+      continue;
+    }
+
+    Sectors = (UINT64)TotalSectors * BytesPerSector;
+    if ((Address + Sectors) > UKE_ESP_SCAN_END) {
+      continue;
+    }
+
+    *VolumeBytes = Sectors;
+    return Address;
+  }
+
+  return 0;
+}
+
 STATIC
 VOID
 PublishInitrd (
@@ -515,6 +584,30 @@ PublishInitrd (
   if (End <= Start) {
     DEBUG ((DEBUG_WARN , "UKEMEM: initrd 0x%lx-0x%lx is empty\n", Start, End));
     return;
+  }
+
+  //
+  // The FAT boot sector has to be at the published start; if /chosen points elsewhere (or outside
+  // the mapped window), the UKEESP label inside the handoff window is the fallback authority.
+  //
+  if ((Start < UKE_ESP_SCAN_BASE) || (Start >= UKE_ESP_SCAN_END) ||
+      !UkeIsEspBootSector ((CONST UINT8 *)(UINTN)Start))
+  {
+    UINT64  Found;
+    UINT64  VolumeBytes;
+
+    VolumeBytes = 0;
+    Found       = UkeFindEspVolume (&VolumeBytes);
+    if (Found != 0) {
+      DEBUG ((DEBUG_WARN , "UKEMEM: initrd 0x%lx has no UKEESP boot sector, volume found at 0x%lx size 0x%lx\n",
+              Start, Found, VolumeBytes));
+      Start                  = Found;
+      End                    = Found + VolumeBytes;
+      mMemStatus.InitrdStart = Start;
+      mMemStatus.InitrdEnd   = End;
+    } else {
+      DEBUG ((DEBUG_WARN , "UKEMEM: initrd 0x%lx has no UKEESP boot sector and no UKEESP volume is mapped\n", Start));
+    }
   }
 
   //
