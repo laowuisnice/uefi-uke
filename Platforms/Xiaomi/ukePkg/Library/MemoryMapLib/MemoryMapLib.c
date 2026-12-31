@@ -93,7 +93,18 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   // The heap is therefore two runs with this hole between them rather than one run that silently
   // contains it. Losing allocator space costs nothing here: the FD is 5 MiB.
   {"ABL initrd handoff", 0xB2000000, 0x06000000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  // 0xB8000000-0xBAB00000 is left unmapped on purpose: the upstream record's fix starts its heap at
+  // IortDtDxe (QcomPkg/Drivers/IortDtDxe) looks a region up by name ("DT BLOB", then
+  // "XBL DT", "XBL_DT"), scans it 4 bytes at a time for an FDT header and sets
+  // CacheCoherency on /soc/iort/NAMEDNODE_UFS_95MEM. This map names no such region, so
+  // the driver kept an uninitialised stack descriptor and walked whatever it held until
+  // it reached the unmapped hole below: UKE-DIAG recorded IortDtDxe.pdb+0x2EA0 with
+  // FAR = 0xB8000000 (data abort, translation fault level 2) right after
+  // "Loading driver ... IortDtDxe.efi". A 2 MiB reserved window at the bottom of the hole
+  // bounds that scan: no FDT is there, the driver logs "Failed to Find the XBL DT!" and
+  // returns NOT_FOUND instead of faulting. 2 MiB-aligned so the SEC MMU map needs no L3
+  // split (see the alignment note further down); the rest of the hole stays unmapped.
+  {"DT BLOB", 0xB8000000, 0x00200000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+  // 0xB8200000-0xBAB00000 is left unmapped on purpose: the upstream record's fix starts its heap at
   // 0xBAB00000, and there is no evidence this board needs those 43 MiB.
   {"DXE Heap high", 0xBAB00000, 0x08F00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   // High DRAM banks from the live DT /memory reg (uke-live.dtb, 12 GB device): the SM7675 puts most
