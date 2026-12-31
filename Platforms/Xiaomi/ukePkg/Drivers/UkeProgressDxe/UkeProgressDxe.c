@@ -35,6 +35,8 @@
 
 #include <Library/BaseLib.h>
 #include <Library/DebugLib.h>
+#include <Library/FdtLib.h>
+#include <Library/HobLib.h>
 #include <Library/IoLib.h>
 #include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -241,6 +243,151 @@ UkeProgressUsbState (
     ));
 }
 
+//
+// UKE-RESV: the loader hands its device tree and the payload over in pages that the
+// static memory map calls "DXE Heap", and the DXE allocator hands pages out from the
+// top of that run. On this unit the DTB sits at 0xB11FA000 and the initrd at
+// 0xB13FB000, so by the time UkeBootMemoryDxe reads them the strings table of the DTB
+// had been overwritten (diag7: property names garbage, /chosen initrd unreadable, no
+// memory nodes) and the payload was being overwritten the same way. Reserve both
+// ranges here, in the first driver the APRIORI list dispatches after the timer stack,
+// before anything else allocates from the heap.
+//
+STATIC
+UINT64
+UkeResvCells (
+  IN CONST VOID  *Prop,
+  IN UINT32      Cells
+  )
+{
+  CONST UINT8  *Bytes = Prop;
+  UINT64       Value  = 0;
+  UINT32       Index;
+
+  for (Index = 0; Index < Cells; Index++) {
+    Value = (Value << 32) |
+            ((UINT64)Bytes[Index * 4] << 24) |
+            ((UINT64)Bytes[Index * 4 + 1] << 16) |
+            ((UINT64)Bytes[Index * 4 + 2] << 8) |
+            (UINT64)Bytes[Index * 4 + 3];
+  }
+
+  return Value;
+}
+
+STATIC
+VOID
+UkeResvPageRange (
+  IN UINT64        Base,
+  IN UINT64        End,
+  IN CONST CHAR8   *What
+  )
+{
+  EFI_PHYSICAL_ADDRESS  Address;
+  UINT64                Chunk;
+  UINT64                Reserved;
+  UINT64                Failed;
+
+  Reserved = 0;
+  Failed   = 0;
+  Chunk    = Base & ~((UINT64)EFI_PAGE_SIZE - 1);
+  End      = ALIGN_VALUE (End, (UINT64)EFI_PAGE_SIZE);
+  while (Chunk < End) {
+    Address = Chunk;
+    if (!EFI_ERROR (gBS->AllocatePages (AllocateAddress, EfiReservedMemoryType,
+                                        EFI_SIZE_TO_PAGES (End - Chunk), &Address)))
+    {
+      Reserved += End - Chunk;
+      break;
+    }
+
+    Address = Chunk;
+    if (!EFI_ERROR (gBS->AllocatePages (AllocateAddress, EfiReservedMemoryType, 1, &Address))) {
+      Reserved += EFI_PAGE_SIZE;
+    } else {
+      Failed += EFI_PAGE_SIZE;
+    }
+
+    Chunk += EFI_PAGE_SIZE;
+  }
+
+  DEBUG ((DEBUG_WARN, "UKE-RESV: %a 0x%lx-0x%lx reserved 0x%lx failed 0x%lx\n",
+    What, Base, End - 1, Reserved, Failed));
+}
+
+STATIC
+VOID
+UkeResvLoaderMemory (
+  VOID
+  )
+{
+  EFI_HOB_GUID_TYPE  *Hob;
+  UINT64             Dtb;
+  UINT32             DtbSize;
+  INT32              Chosen;
+  CONST VOID         *StartProp;
+  CONST VOID         *EndProp;
+  INT32              StartLength;
+  INT32              EndLength;
+  UINT64             InitrdStart;
+  UINT64             InitrdEnd;
+  UINT64             ReserveEnd;
+
+  Hob = GetFirstGuidHob (&gSiliciumEntryArgHobGuid);
+  if ((Hob == NULL) || (GET_GUID_HOB_DATA_SIZE (Hob) < sizeof (UINT64))) {
+    DEBUG ((DEBUG_WARN, "UKE-RESV: no entry-arg HOB, nothing reserved\n"));
+    return;
+  }
+
+  Dtb = *(UINT64 *)GET_GUID_HOB_DATA (Hob);
+  if ((Dtb == 0) || ((Dtb & 3) != 0) || (FdtCheckHeader ((VOID *)(UINTN)Dtb) != 0)) {
+    DEBUG ((DEBUG_WARN, "UKE-RESV: x0 0x%lx is not a device tree\n", Dtb));
+    return;
+  }
+
+  DtbSize = (UINT32)FdtTotalSize ((VOID *)(UINTN)Dtb);
+  DEBUG ((DEBUG_WARN, "UKE-RESV: dtb=0x%lx size=0x%x\n", Dtb, DtbSize));
+
+  InitrdStart = 0;
+  InitrdEnd   = 0;
+  StartProp   = NULL;
+  EndProp     = NULL;
+  StartLength = 0;
+  EndLength   = 0;
+  Chosen      = FdtPathOffset ((CONST VOID *)(UINTN)Dtb, "/chosen");
+  if (Chosen >= 0) {
+    StartProp = FdtGetProp ((CONST VOID *)(UINTN)Dtb, Chosen, "linux,initrd-start", &StartLength);
+    EndProp   = FdtGetProp ((CONST VOID *)(UINTN)Dtb, Chosen, "linux,initrd-end", &EndLength);
+  }
+
+  if ((StartProp != NULL) && (EndProp != NULL) &&
+      ((StartLength == 4) || (StartLength == 8)) && ((EndLength == 4) || (EndLength == 8)))
+  {
+    InitrdStart = UkeResvCells (StartProp, StartLength / 4);
+    InitrdEnd   = UkeResvCells (EndProp, EndLength / 4);
+    DEBUG ((DEBUG_WARN, "UKE-RESV: chosen initrd 0x%lx-0x%lx\n", InitrdStart, InitrdEnd));
+  } else {
+    DEBUG ((DEBUG_WARN, "UKE-RESV: no initrd in /chosen (chosen=%d)\n", Chosen));
+  }
+
+  UkeResvPageRange (Dtb, (UINT64)Dtb + DtbSize, "dtb");
+
+  //
+  // 0xB2000000-0xB8000000 is already Reserved in MemoryMapLib ("ABL initrd handoff"),
+  // so only the part of the initrd below it still belongs to the DXE heap.
+  //
+  if ((InitrdStart != 0) && (InitrdEnd > InitrdStart)) {
+    ReserveEnd = InitrdEnd;
+    if ((InitrdStart < 0xB2000000) && (ReserveEnd > 0xB2000000)) {
+      ReserveEnd = 0xB2000000;
+    }
+
+    if (InitrdStart < ReserveEnd) {
+      UkeResvPageRange (InitrdStart, ReserveEnd, "initrd");
+    }
+  }
+}
+
 EFI_STATUS
 EFIAPI
 UkeProgressDxeEntry (
@@ -256,6 +403,8 @@ UkeProgressDxeEntry (
   mStallUs    = 0;
   mTimerTicks = 0;
   mInWrapper  = 0;
+
+  UkeResvLoaderMemory ();
 
   //
   // The previous boot's stage log, printed before any vendor driver runs: a round that

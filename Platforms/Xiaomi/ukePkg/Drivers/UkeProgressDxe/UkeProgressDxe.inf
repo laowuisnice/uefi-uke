@@ -30,11 +30,14 @@
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
+  SiliciumPkg/SiliciumPkg.dec
   ukePkg/uke.dec
 
 [LibraryClasses]
   BaseLib
   DebugLib
+  FdtLib
+  HobLib
   IoLib
   PcdLib
   UefiBootServicesTableLib
@@ -48,6 +51,11 @@
   # driver that can fault runs; see UkePersist.h and uke.dec.
   gUkePkgTokenSpaceGuid.PcdUkePersistException
   gUkePkgTokenSpaceGuid.PcdUkeHandoffReset
+
+[Guids]
+  # UKE-RESV: the loader's device tree pointer (gSiliciumEntryArgHobGuid) is read here so
+  # its pages and the initrd pages are reserved before the DXE heap grows over them.
+  gSiliciumEntryArgHobGuid                      ## CONSUMES
 
 [Depex]
   TRUE
