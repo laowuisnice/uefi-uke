@@ -1507,10 +1507,10 @@ DiagWalkFdt (
   OffStrings  = SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(Fdt + 12)));
   SizeStrings = SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(Fdt + 32)));
   SizeStruct  = SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(Fdt + 36)));
-  DEBUG ((DEBUG_ERROR, "UKE-DIAG6: hdr struct=0x%x+0x%x strings=0x%x+0x%x total=0x%x\n",
+  DEBUG ((DEBUG_ERROR, "UKE-DIAG7: hdr struct=0x%x+0x%x strings=0x%x+0x%x total=0x%x\n",
     OffStruct, SizeStruct, OffStrings, SizeStrings, FdtSize));
-  if ((OffStrings + SizeStrings > FdtSize) || (OffStruct + SizeStruct > FdtSize) || (SizeStruct > 0x20000)) {
-    DEBUG ((DEBUG_ERROR, "UKE-DIAG6: header out of range, skip walk\n"));
+  if ((OffStrings + SizeStrings > FdtSize) || (OffStruct + SizeStruct > FdtSize) || (SizeStruct > 0x400000)) {
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG7: header out of range, skip walk\n"));
     return;
   }
   P        = OffStruct;
@@ -1525,7 +1525,7 @@ DiagWalkFdt (
       Name = (CONST CHAR8 *)(Fdt + P);
       if ((Depth <= 1) && (Count < 20)) {
         DiagCopyText ((CONST UINT8 *)Name, 40, Text, sizeof (Text));
-        DEBUG ((DEBUG_ERROR, "UKE-DIAG6: node d%u %a\n", Depth, Text));
+        DEBUG ((DEBUG_ERROR, "UKE-DIAG7: node d%u %a\n", Depth, Text));
         Count++;
       }
       if ((Depth == 1) && (AsciiStrCmp (Name, "chosen") == 0)) {
@@ -1550,11 +1550,16 @@ DiagWalkFdt (
         if (Depth == 1) {
           if ((AsciiStrCmp (Name, "model") == 0) || (AsciiStrCmp (Name, "compatible") == 0)) {
             DiagCopyText (Fdt + P, Len, Text, sizeof (Text));
-            DEBUG ((DEBUG_ERROR, "UKE-DIAG6: root %a=%a\n", Name, Text));
+            DEBUG ((DEBUG_ERROR, "UKE-DIAG7: root %a=%a\n", Name, Text));
+          } else if ((AsciiStrCmp (Name, "#address-cells") == 0) || (AsciiStrCmp (Name, "#size-cells") == 0)) {
+            DEBUG ((DEBUG_ERROR, "UKE-DIAG7: root %a=%u\n", Name,
+              (Len >= 4) ? SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(Fdt + P))) : 0));
           }
         } else if (InChosen && (Depth == 2)) {
           DiagCopyText ((CONST UINT8 *)Name, 30, Text, sizeof (Text));
-          DEBUG ((DEBUG_ERROR, "UKE-DIAG6: chosen prop %a len=%u\n", Text, Len));
+          DEBUG ((DEBUG_ERROR, "UKE-DIAG7: chosen prop %a len=%u w0=%08x w1=%08x\n", Text, Len,
+            (Len >= 4) ? SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(Fdt + P))) : 0,
+            (Len >= 8) ? SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(Fdt + P + 4))) : 0));
         }
       }
       P += (Len + 3) & ~3U;
@@ -1563,7 +1568,7 @@ DiagWalkFdt (
     } else if (Token == 9) {
       break;
     } else {
-      DEBUG ((DEBUG_ERROR, "UKE-DIAG6: bad token 0x%x at 0x%x\n", Token, P));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG7: bad token 0x%x at 0x%x\n", Token, P));
       break;
     }
   }
@@ -1694,7 +1699,7 @@ UkeBootMemoryDxeEntry (
   PublishInitrd ((VOID *)(UINTN)Dtb);
 
   //
-  // UKE-DIAG6: report what the loader actually handed over, then halt so the screen
+  // UKE-DIAG7: report what the loader actually handed over, then halt so the screen
   // keeps the lines. Answers: does the DTB still carry /chosen linux,initrd-*; is the
   // string present anywhere in it; does the payload FAT sit at 0x1000000.
   //
@@ -1726,38 +1731,56 @@ UkeBootMemoryDxeEntry (
       }
     }
     DEBUG ((DEBUG_ERROR, "\n"));
-    DEBUG ((DEBUG_ERROR, "UKE-DIAG6: ===== DTB CHECK =====\n"));
-    DEBUG ((DEBUG_ERROR, "UKE-DIAG6: dtb=0x%lx size=0x%x chosen=%d\n", Dtb, mMemStatus.DtbSize, DChosen));
-    DEBUG ((DEBUG_ERROR, "UKE-DIAG6: start=%p len=%d end=%p len=%d\n", DStart, DSLen, DEnd, DELen));
-    DEBUG ((DEBUG_ERROR, "UKE-DIAG6: initrd-string-at=0x%x\n", Hit));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG7: ===== DTB CHECK =====\n"));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG7: dtb=0x%lx size=0x%x chosen=%d\n", Dtb, mMemStatus.DtbSize, DChosen));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG7: start=%p len=%d end=%p len=%d\n", DStart, DSLen, DEnd, DELen));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG7: initrd-string-at=0x%x\n", Hit));
     if ((DStart != NULL) && ((DSLen == 4) || (DSLen == 8))) {
-      DEBUG ((DEBUG_ERROR, "UKE-DIAG6: start-val=0x%lx\n", ReadCells (DStart, DSLen / 4)));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG7: start-val=0x%lx\n", ReadCells (DStart, DSLen / 4)));
     }
     if ((DEnd != NULL) && ((DELen == 4) || (DELen == 8))) {
-      DEBUG ((DEBUG_ERROR, "UKE-DIAG6: end-val=0x%lx\n", ReadCells (DEnd, DELen / 4)));
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG7: end-val=0x%lx\n", ReadCells (DEnd, DELen / 4)));
     }
     DiagWalkFdt (DtbBytes, mMemStatus.DtbSize);
-    DEBUG ((DEBUG_ERROR, "UKE-DIAG6: w800 %08x %08x %08x %08x %08x %08x %08x %08x\n",
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x800))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x804))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x808))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x80c))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x810))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x814))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x818))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x81c)))));
-    DEBUG ((DEBUG_ERROR, "UKE-DIAG6: w820 %08x %08x %08x %08x %08x %08x %08x %08x\n",
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x820))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x824))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x828))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x82c))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x830))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x834))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x838))),
-      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(DtbBytes + 0x83c)))));
-    DEBUG ((DEBUG_ERROR, "UKE-DIAG6: ir=%u start=0x%lx end=0x%lx\n",
+    {
+      UINT64  Scan;
+      UINT64  Found;
+      UINT32  Sigs;
+      UINT16  Bps;
+      UINT32  Total32;
+
+      Found = 0;
+      Sigs  = 0;
+      for (Scan = 0xB2000000; Scan < 0xB8000000; Scan += 0x200) {
+        CONST UINT8  *ScanP = (CONST UINT8 *)(UINTN)Scan;
+        if ((ScanP[510] == 0x55) && (ScanP[511] == 0xAA)) {
+          Sigs++;
+          if ((Found == 0) && (CompareMem ((CONST VOID *)(ScanP + 0x47), "UKEESP     ", 11) == 0)) {
+            Found = Scan;
+          }
+        }
+      }
+      DEBUG ((DEBUG_ERROR, "UKE-DIAG7: scan 0xB2000000-0xB8000000 sigs=%u ukeesp=0x%lx\n", Sigs, Found));
+      if (Found != 0) {
+        CONST UINT8  *FoundP = (CONST UINT8 *)(UINTN)Found;
+        Bps     = SwapBytes16 (ReadUnaligned16 ((CONST UINT16 *)(FoundP + 0x0B)));
+        Total32 = SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(FoundP + 0x20)));
+        DEBUG ((DEBUG_ERROR, "UKE-DIAG7: bps=%u spc=%u tot32=%u end=0x%lx\n",
+          Bps, FoundP[0x0D], Total32, Found + (UINT64)Total32 * Bps));
+      }
+    }
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG7: s0=%08x %08x %08x %08x s2=%08x %08x %08x %08x\n",
+      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(UINTN)0xB2000000)),
+      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(UINTN)0xB2000004)),
+      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(UINTN)0xB2000008)),
+      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(UINTN)0xB200000C)),
+      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(UINTN)0xB2F00000)),
+      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(UINTN)0xB2F00004)),
+      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(UINTN)0xB2F00008)),
+      SwapBytes32 (ReadUnaligned32 ((CONST UINT32 *)(UINTN)0xB2F0000C))));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG7: ir=%u start=0x%lx end=0x%lx\n",
       mMemStatus.InitrdPublished, mMemStatus.InitrdStart, mMemStatus.InitrdEnd));
-    DEBUG ((DEBUG_ERROR, "UKE-DIAG6: ===== HALTED =====\n"));
+    DEBUG ((DEBUG_ERROR, "UKE-DIAG7: ===== HALTED =====\n"));
     CpuDeadLoop ();
   }
 
